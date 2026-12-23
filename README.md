@@ -71,7 +71,7 @@ The `markdown_builder` script converts PGN files into formatted Markdown. Suppor
 - `-skip` — Skip the first N chapters (optional)
 - `-chapters` — Process only the first N chapters (after skip) (optional)
 - `-chapter-numbers` — Process only the specified chapter numbers (1-based, comma-separated) (optional)
-- `--inline-images` — Replace FEN strings with data URI format: `data:image/png;base64,...` (optional)
+- `--inline-images` — Replace FEN strings with Markdown-embedded base64 images: `![](data:image/png;base64,...)` (optional)
 - `-numbered-lists` — Format numbered lists (default: true) (optional)
 - `-dash-lists` — Format dash lists (default: false) (optional)
 - `-exam` — Exam mode: processes only chapters where White or Black **exactly** match the given string. If the chapter contains a FEN — outputs only the FEN. If FEN is absent — applies normal formatting (optional)
@@ -137,7 +137,7 @@ The `markdown_builder` script converts PGN files into formatted Markdown. Suppor
 
 - **Input:** PGN file with chess games
 - **Output:** Markdown file with formatted moves
-- **FEN strings:** By default preserved as `**FEN:** \`FEN string\``. With `--inline-images` flag replaced with `data:image/png;base64,...` (without the `**FEN:**` marker)
+- **FEN strings:** By default preserved as `**FEN:** \`FEN string\``. With `--inline-images` flag replaced with Markdown images `![](data:image/png;base64,...)` (without the `**FEN:**` marker)
 - **Chapter headings:** Automatically formats chapter headings: `White` → `##`, `Black` → `###`. If `White` repeats, skips `##` and uses only `###`
 - **Numbered lists:** By default formatted on new lines with indentation. Can be disabled via `-numbered-lists=false`
 - **Dash lists:** By default not formatted. Can be enabled via `-dash-lists=true`

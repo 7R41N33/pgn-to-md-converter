@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -810,16 +811,29 @@ func TestFixCommentSpacing_NAGThenMove(t *testing.T) {
 	}
 }
 
+// assertNoBareDataURI checks that every base64 data URI in content is wrapped in ![](...)
+func assertNoBareDataURI(t *testing.T, content string) {
+	t.Helper()
+	wrappedRe := regexp.MustCompile(`!\[\]\(data:image/png;base64,[A-Za-z0-9+/=]+\)`)
+	withoutWrapped := wrappedRe.ReplaceAllString(content, "")
+	if strings.Contains(withoutWrapped, "data:image/png;base64,") {
+		t.Error("Found bare data:image/png;base64 URI outside ![](...) wrapper")
+	}
+}
+
 func TestReplaceFENWithImages_WrapInMarkdown(t *testing.T) {
 	// Valid FEN string
 	fen := "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
 	text := fen
 	result := replaceFENWithImages(text, true)
-	if !strings.Contains(result, "data:image/png;base64,") {
-		t.Error("Expected markdown image format when wrapInMarkdown is true")
+	if !strings.HasPrefix(result, "![](data:image/png;base64,") {
+		t.Errorf("Expected wrapped markdown image format when wrapInMarkdown is true, got: %.30s", result)
 	}
-	if !strings.Contains(result, "![Position]") {
-		t.Error("Expected ![Position] prefix when wrapInMarkdown is true")
+	if !strings.HasSuffix(result, ")") {
+		t.Error("Expected wrapped markdown image to end with )")
+	}
+	if !strings.Contains(result, "data:image/png;base64,") {
+		t.Error("Expected data URI inside markdown image when wrapInMarkdown is true")
 	}
 }
 
@@ -830,8 +844,8 @@ func TestReplaceFENWithImages_NoWrap(t *testing.T) {
 	if !strings.Contains(result, "data:image/png;base64,") {
 		t.Error("Should contain data:image/png;base64, when wrapInMarkdown is false")
 	}
-	if strings.Contains(result, "![Position]") {
-		t.Error("Should not contain ![Position] when wrapInMarkdown is false")
+	if strings.Contains(result, "![") {
+		t.Error("Should not contain markdown image wrapper when wrapInMarkdown is false")
 	}
 	// Result should be a base64 string with the data URI prefix
 	if result == "" {
@@ -1838,10 +1852,11 @@ func TestMain_ExamWithFENAndInlineImages(t *testing.T) {
 	}
 	contentStr := string(content)
 
-	// Should contain base64 data URI format
-	if !strings.Contains(contentStr, "data:image/png;base64,") {
-		t.Error("FEN should be converted to base64 image when -inline-images is set")
+	// Should contain wrapped markdown image with base64 data URI
+	if !strings.Contains(contentStr, "![](data:image/png;base64,") {
+		t.Error("FEN should be converted to wrapped base64 markdown image when -inline-images is set")
 	}
+	assertNoBareDataURI(t, contentStr)
 
 	// Should NOT contain raw FEN string
 	if strings.Contains(contentStr, "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR") {
@@ -2213,10 +2228,11 @@ func TestMain_InlineImagesWithInlineFEN(t *testing.T) {
 		t.Error("@@EndFEN@@ marker should be removed")
 	}
 
-	// Should contain base64 data URI format (from replaceFENWithImages)
-	if !strings.Contains(contentStr, "data:image/png;base64,") {
-		t.Error("FEN should be converted to base64 image when -inline-images is set")
+	// Should contain wrapped markdown image with base64 data URI
+	if !strings.Contains(contentStr, "![](data:image/png;base64,") {
+		t.Error("FEN should be converted to wrapped base64 markdown image when -inline-images is set")
 	}
+	assertNoBareDataURI(t, contentStr)
 
 	// Should NOT contain raw FEN string
 	if strings.Contains(contentStr, "4k3/8/8/8/8/8/8/4K3") {
@@ -2258,10 +2274,11 @@ func TestMain_InlineImagesNoExam_NoPrefix(t *testing.T) {
 	}
 	contentStr := string(content)
 
-	// Should contain base64 data URI format
-	if !strings.Contains(contentStr, "data:image/png;base64,") {
-		t.Error("FEN should be converted to base64 image when -inline-images is set")
+	// Should contain wrapped markdown image with base64 data URI
+	if !strings.Contains(contentStr, "![](data:image/png;base64,") {
+		t.Error("FEN should be converted to wrapped base64 markdown image when -inline-images is set")
 	}
+	assertNoBareDataURI(t, contentStr)
 
 	// Should NOT contain raw FEN string
 	if strings.Contains(contentStr, "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR") {
@@ -2271,6 +2288,83 @@ func TestMain_InlineImagesNoExam_NoPrefix(t *testing.T) {
 	// Should NOT contain **FEN:** prefix when inline-images is used (even without exam)
 	if strings.Contains(contentStr, "**FEN:**") {
 		t.Error("**FEN:** prefix should not be present when -inline-images is set")
+	}
+}
+
+// Test inline-images wraps FEN found inside move text (comments)
+func TestMain_InlineImagesWithMoveTextFEN(t *testing.T) {
+	inputFile := "/tmp/test_move_text_fen_img.pgn"
+	outputFile := "/tmp/test_move_text_fen_img_out.md"
+
+	input := `[Event "?"]
+[White "Player A"]
+[Black "Player B"]
+[Result "*"]
+
+1. e4 {Position: 4k3/8/8/8/8/8/8/4K3 w - - 0 1 here} e5 *`
+
+	os.WriteFile(inputFile, []byte(input), 0644)
+	defer os.Remove(inputFile)
+	defer os.Remove(outputFile)
+
+	binPath := "../../../bin/build_markdown"
+	cmd := exec.Command(binPath, "-src", inputFile, "-out", outputFile, "-inline-images")
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("Failed to run binary: %v", err)
+	}
+
+	content, err := os.ReadFile(outputFile)
+	if err != nil {
+		t.Fatal("Output file not created")
+	}
+	contentStr := string(content)
+
+	if !strings.Contains(contentStr, "![](data:image/png;base64,") {
+		t.Error("FEN in move text should be converted to wrapped base64 markdown image")
+	}
+	assertNoBareDataURI(t, contentStr)
+	if strings.Contains(contentStr, "4k3/8/8/8/8/8/8/4K3") {
+		t.Error("Raw FEN string should not be present when -inline-images is set")
+	}
+}
+
+// Test inline-images disabled: FEN formatting unchanged, no base64 images
+func TestMain_NoInlineImages_FENUnchanged(t *testing.T) {
+	inputFile := "/tmp/test_no_inline_fen.pgn"
+	outputFile := "/tmp/test_no_inline_fen_out.md"
+
+	input := `[Event "?"]
+[White "Player A"]
+[Black "Player B"]
+[Result "*"]
+[FEN "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1"]
+[SetUp "1"]
+1. e4 e5 *`
+
+	os.WriteFile(inputFile, []byte(input), 0644)
+	defer os.Remove(inputFile)
+	defer os.Remove(outputFile)
+
+	binPath := "../../../bin/build_markdown"
+	cmd := exec.Command(binPath, "-src", inputFile, "-out", outputFile)
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("Failed to run binary: %v", err)
+	}
+
+	content, err := os.ReadFile(outputFile)
+	if err != nil {
+		t.Fatal("Output file not created")
+	}
+	contentStr := string(content)
+
+	if !strings.Contains(contentStr, "**FEN:** `rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1`") {
+		t.Error("FEN should keep **FEN:** formatting when -inline-images is not set")
+	}
+	if strings.Contains(contentStr, "data:image/png;base64,") {
+		t.Error("No base64 data URI should be present when -inline-images is not set")
+	}
+	if strings.Contains(contentStr, "![](") {
+		t.Error("No markdown image should be present when -inline-images is not set")
 	}
 }
 
@@ -3618,5 +3712,63 @@ func TestMain_WhiteOnlyRegex_CombinedWithWhiteOnly(t *testing.T) {
 	// Both Carlsen chapters pass both filters, so "Carlsen" should appear at least twice
 	if strings.Count(contentStr, "Carlsen, Magnus") < 2 {
 		t.Errorf("Expected 2 Carlsen chapters in output, got %d", strings.Count(contentStr, "Carlsen, Magnus"))
+	}
+}
+
+func TestExtractMoveText_LeadingCommentBeforeMovesWithFEN(t *testing.T) {
+	input := `[Event "Test"]
+[White "1.5) Weak Squares: Test"]
+[Black "Puzzle 1.1"]
+[Result "*"]
+[FEN "r3r3/pbq2pkp/1pp1p1p1/3n4/3P2N1/2PB4/PP1Q1PPP/4RRK1 b - - 0 1"]
+
+{Black to play. Can you find a move?} 1... Qf4 {Correct!} *`
+	output := extractMoveText(input, false, true, false)
+	if !strings.Contains(output, "**FEN:**") {
+		t.Error("FEN should be extracted even when move text starts with a leading comment")
+	}
+	if !strings.Contains(output, "Black to play. Can you find a move?") {
+		t.Error("Leading comment text should be preserved")
+	}
+	if !strings.Contains(output, `1\. Qf4`) && !strings.Contains(output, `1\.\.\. Qf4`) {
+		t.Errorf("Move text should be formatted after leading comment, got:\n%s", output)
+	}
+	if strings.Contains(output, "{") || strings.Contains(output, "}") {
+		t.Error("Curly braces should be removed")
+	}
+}
+
+func TestExtractMoveText_LeadingCommentInlineImagesKeepsFEN(t *testing.T) {
+	input := `[Event "Test"]
+[Result "*"]
+[FEN "r3r3/pbq2pkp/1pp1p1p1/3n4/3P2N1/2PB4/PP1Q1PPP/4RRK1 b - - 0 1"]
+
+{Lead comment} 1... Qf4 *`
+	output := extractMoveText(input, true, true, false)
+	if !strings.Contains(output, "r3r3/pbq2pkp/1pp1p1p1/3n4/3P2N1/2PB4/PP1Q1PPP/4RRK1 b - - 0 1") {
+		t.Errorf("FEN should be present for inline image replacement, got:\n%s", output)
+	}
+	if strings.HasPrefix(strings.TrimSpace(output), "data:image") {
+		t.Error("extractMoveText should keep raw FEN for later replacement")
+	}
+}
+
+func TestIsBookChapterFormat_NumberedSections(t *testing.T) {
+	tests := []struct {
+		white string
+		black string
+		want  bool
+	}{
+		{"1) Weak Squares", "Weak Squares: Introduction", true},
+		{"1.5) Weak Squares: Test", "How to Solve The Puzzles", true},
+		{"2.6) Outposts: Test", "Puzzle 2.1", true},
+		{"Carlsen, Magnus", "Nakamura, Hikaru", false},
+		{"Player A", "Player B", false},
+	}
+	for _, tt := range tests {
+		got := isBookChapterFormat(tt.white, tt.black)
+		if got != tt.want {
+			t.Errorf("isBookChapterFormat(%q, %q) = %v, want %v", tt.white, tt.black, got, tt.want)
+		}
 	}
 }

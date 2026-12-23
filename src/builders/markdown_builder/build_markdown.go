@@ -486,6 +486,22 @@ func extractMoveText(gameText string, inlineImages bool, numberedLists bool, das
 	// Convert NAG codes
 	movetext = convertNAG(movetext)
 
+	// Keep leading comments (prose before the first move) on separate lines
+	// so move detection and FEN extraction still work.
+	trimmed := strings.TrimSpace(movetext)
+	var leadingComments []string
+	for strings.HasPrefix(trimmed, "{") {
+		end := strings.Index(trimmed, "}")
+		if end < 0 {
+			break
+		}
+		leadingComments = append(leadingComments, trimmed[:end+1])
+		trimmed = strings.TrimSpace(trimmed[end+1:])
+	}
+	if len(leadingComments) > 0 {
+		movetext = strings.Join(leadingComments, "\n") + "\n" + trimmed
+	}
+
 	// Remove curly braces from comments (keep content inside)
 	reComment := regexp.MustCompile(`\{([^}]*)\}`)
 	movetext = reComment.ReplaceAllStringFunc(movetext, func(match string) string {
@@ -709,6 +725,18 @@ reMove := regexp.MustCompile(`^(\d+)(\.{1,3})\s+(.+)$`)
 	return resultStr
 }
 
+var numberedSectionRe = regexp.MustCompile(`^\d+(?:\.\d+)*\)`)
+
+func isBookChapterFormat(rawWhite, rawBlack string) bool {
+	return strings.HasPrefix(strings.TrimSpace(rawBlack), "Chapter ") ||
+		strings.Contains(rawWhite, "Introduction") ||
+		strings.Contains(rawWhite, "Part") ||
+		strings.HasPrefix(strings.TrimSpace(rawWhite), "Chapter ") ||
+		strings.Contains(rawWhite, " vs. ") ||
+		strings.Contains(rawBlack, " vs. ") ||
+		numberedSectionRe.MatchString(strings.TrimSpace(rawWhite))
+}
+
 func splitOutputPath(basePath string, part int) string {
 	dot := strings.LastIndex(basePath, ".")
 	if dot > 0 {
@@ -885,12 +913,7 @@ chapterLoop:
 		// Detect if this is a book chapter format BEFORE translation
 		rawWhite := tags["White"]
 		rawBlack := tags["Black"]
-		isBookChapter := strings.HasPrefix(strings.TrimSpace(rawBlack), "Chapter ") || 
-		                  strings.Contains(rawWhite, "Introduction") || 
-		                  strings.Contains(rawWhite, "Part") ||
-		                  strings.HasPrefix(strings.TrimSpace(rawWhite), "Chapter ") ||
-		                  strings.Contains(rawWhite, " vs. ") ||
-		                  strings.Contains(rawBlack, " vs. ")
+		isBookChapter := isBookChapterFormat(rawWhite, rawBlack)
 		
 		tags = translateTags(tags)
 		white := tags["White"]
@@ -954,7 +977,7 @@ chapterLoop:
 				if *inlineImages {
 					b64, err := fenlib.GenerateDiagramBase64(fen)
 					if err == nil {
-						fen = fmt.Sprintf("data:image/png;base64,%s", b64)
+						fen = formatInlineImage(b64)
 					}
 				}
 				buf.WriteString(fen + "\n\n")
@@ -966,7 +989,7 @@ chapterLoop:
 
 			// Replace FEN strings with inline base64 images if flag is set
 			if *inlineImages {
-				moves = replaceFENWithImages(moves, false)
+				moves = replaceFENWithImages(moves, true)
 			}
 
 			buf.WriteString(moves + "\n\n")
@@ -999,8 +1022,13 @@ chapterLoop:
 	}
 }
 
+// formatInlineImage wraps a base64-encoded PNG string in Markdown image syntax.
+func formatInlineImage(b64 string) string {
+	return fmt.Sprintf("![](data:image/png;base64,%s)", b64)
+}
+
 // replaceFENWithImages finds FEN strings in text and replaces them with base64-encoded PNG images
-// If wrapInMarkdown is true, wraps base64 string in ![Position](data:image/png;base64,...)
+// If wrapInMarkdown is true, wraps base64 string in ![](data:image/png;base64,...)
 // If false, returns data:image/png;base64,... format without markdown wrapper
 func replaceFENWithImages(text string, wrapInMarkdown bool) string {
 	// Pattern to match FEN strings: exactly 6 space-separated fields
@@ -1016,7 +1044,7 @@ func replaceFENWithImages(text string, wrapInMarkdown bool) string {
 			return match
 		}
 		if wrapInMarkdown {
-			return fmt.Sprintf("![Position](data:image/png;base64,%s)", b64)
+			return formatInlineImage(b64)
 		}
 		return fmt.Sprintf("data:image/png;base64,%s", b64)
 	})
