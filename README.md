@@ -145,6 +145,64 @@ The `markdown_builder` script converts PGN files into formatted Markdown. Suppor
 - **Split by chapters:** When `-split-by-chapters <N>` is used, the output is split into multiple files (`output_1.md`, `output_2.md`, ...), each containing at most N chapters. Applied after all chapter filters
 - **Dependencies:** Uses the `fenlib` package for diagram generation
 
+## Using the pgn-to-markdown skill
+
+The project includes an agent skill at `.opencode/skills/pgn-to-markdown/SKILL.md` that describes the standard workflow for converting PGN files with `./bin/build_markdown` (whole books, single chapters, exam/solutions splits, filtering, inline images, and output splitting).
+
+To use it, ask the agent to follow the skill, for example:
+
+```text
+Use the pgn-to-markdown skill to convert PGNs/<book>/<book>.pgn into Markdowns/<book>/
+```
+
+The agent reads `.opencode/skills/pgn-to-markdown/SKILL.md` and runs the corresponding commands:
+
+```bash
+# Whole PGN with inline diagrams
+./bin/build_markdown \
+  -src "PGNs/<book>/<book>.pgn" \
+  -out "Markdowns/<book>/<name>.md" \
+  --inline-images
+
+# Split output into files of 10 chapters each
+./bin/build_markdown \
+  -src "PGNs/<book>/<book>.pgn" \
+  -out "Markdowns/<book>/<name>.md" \
+  --inline-images \
+  -split-by-chapters 10
+
+# Theory section (all sections except Test)
+./bin/build_markdown \
+  -src "PGNs/<book>/<book>.pgn" \
+  -out "Markdowns/<book>/<chapter>.md" \
+  -white-only-regex '^1\)|^1\.[1-4]\)' \
+  --inline-images
+
+# Exam: positions only (FEN, no moves/solutions)
+./bin/build_markdown \
+  -src "PGNs/<book>/<book>.pgn" \
+  -out "Markdowns/<book>/<test> (exam).md" \
+  -exam "1.5) Weak Squares: Test" \
+  --inline-images
+
+# Solutions: same chapters with full moves and comments
+./bin/build_markdown \
+  -src "PGNs/<book>/<book>.pgn" \
+  -out "Markdowns/<book>/<test> (solutions).md" \
+  -white-only "1.5) Weak Squares: Test" \
+  --inline-images
+```
+
+The skill also covers:
+
+- Checking PGN structure (`White` tag sections) before choosing filters
+- Chapter filters: `-white-only`, `-black-only`, `-white-except`, `-black-except`, `-white-only-regex`, `-exam`, `-skip`, `-chapters`, `-chapter-numbers`
+- Output splitting with `-split-by-chapters`
+- Verifying results (heading counts, inline image count, no raw FEN when `--inline-images` is used)
+- Rules for changing the Go utility and running tests
+
+Filter order: exclusions → inclusions (`-white-only`, `-black-only`, regex) → `-exam` → `-split-by-chapters`.
+
 ## Using fen_builder
 
 The `fen_builder` script generates chess position images from FEN strings. Supports saving to a PNG file or outputting in base64 format.
